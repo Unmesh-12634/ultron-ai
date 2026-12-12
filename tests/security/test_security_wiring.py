@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 from ultron.agents._stubs import AgentResult, ToolUsingAgent
 from ultron.core.config import (
     CapabilitiesConfig,
-    UltronConfig,
     SecurityConfig,
+    UltronConfig,
 )
 from ultron.core.events import EventBus
 from ultron.core.registry import AgentRegistry

@@ -9,7 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from ultron.cli import cli
-from ultron.core.config import UltronConfig, SkillSourceConfig
+from ultron.core.config import SkillSourceConfig, UltronConfig
 from ultron.skills.sources.github import GitHubResolver
 from ultron.skills.sources.hermes import HermesResolver
 from ultron.skills.sources.openclaw import OpenClawResolver

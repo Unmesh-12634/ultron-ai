@@ -65,9 +65,9 @@ class TestOrchestratorRunSkillTrigger:
 
     def _make_config(self, *, auto_optimize: bool):
         from ultron.core.config import (
-            UltronConfig,
             LearningConfig,
             SkillsLearningConfig,
+            UltronConfig,
         )
 
         cfg = UltronConfig()

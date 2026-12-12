@@ -1,6 +1,6 @@
 """Tests for speech configuration."""
 
-from ultron.core.config import UltronConfig, SpeechConfig
+from ultron.core.config import SpeechConfig, UltronConfig
 
 
 def test_speech_config_defaults():

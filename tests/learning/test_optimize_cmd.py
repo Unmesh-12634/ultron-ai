@@ -95,7 +95,7 @@ class TestOptimizeConfig:
     """Tests for OptimizeConfig in UltronConfig."""
 
     def test_optimize_config_in_ultron_config(self):
-        from ultron.core.config import UltronConfig, OptimizeConfig
+        from ultron.core.config import OptimizeConfig, UltronConfig
 
         cfg = UltronConfig()
         assert isinstance(cfg.optimize, OptimizeConfig)

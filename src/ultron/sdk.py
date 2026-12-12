@@ -12,7 +12,7 @@ from ultron.core.config import UltronConfig, load_config
 from ultron.core.events import EventBus
 from ultron.core.types import Message, Role
 from ultron.engine._discovery import get_engine
-from ultron.system import UltronSystem, SystemBuilder
+from ultron.system import SystemBuilder, UltronSystem
 from ultron.telemetry.instrumented_engine import InstrumentedEngine
 from ultron.telemetry.store import TelemetryStore
 

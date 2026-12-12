@@ -9,7 +9,7 @@ import pytest
 
 from ultron.core.config import UltronConfig
 from ultron.core.events import EventBus
-from ultron.system import UltronSystem, SystemBuilder
+from ultron.system import SystemBuilder, UltronSystem
 
 
 class TestUltronSystem:
@@ -361,7 +361,7 @@ class TestSystemBuilder:
         assert builder._traces is False
 
     def test_import_works(self):
-        from ultron.system import UltronSystem, SystemBuilder
+        from ultron.system import SystemBuilder, UltronSystem
 
         assert UltronSystem is not None
         assert SystemBuilder is not None

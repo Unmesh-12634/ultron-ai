@@ -8,7 +8,7 @@ import pytest
 
 import ultron
 from ultron.core.config import UltronConfig
-from ultron.sdk import Ultron, MemoryHandle
+from ultron.sdk import MemoryHandle, Ultron
 
 
 def _make_engine(content="Hello from SDK"):

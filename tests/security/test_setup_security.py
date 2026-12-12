@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import ultron.security.scanner as scanner_module
-from ultron.core.config import CapabilitiesConfig, UltronConfig, SecurityConfig
+from ultron.core.config import CapabilitiesConfig, SecurityConfig, UltronConfig
 from ultron.core.events import EventBus
 from ultron.security import SecurityContext, setup_security
 

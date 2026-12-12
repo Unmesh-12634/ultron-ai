@@ -137,7 +137,7 @@ class TestSkillSearchCommand:
         assert result.exit_code == 0
 
     def test_search_no_sources_configured(self) -> None:
-        from ultron.core.config import UltronConfig, SkillsConfig
+        from ultron.core.config import SkillsConfig, UltronConfig
 
         cfg = UltronConfig()
         cfg.skills = SkillsConfig(sources=[])
@@ -150,9 +150,9 @@ class TestSkillSearchCommand:
         from pathlib import Path as _P
 
         from ultron.core.config import (
-            UltronConfig,
             SkillsConfig,
             SkillSourceConfig,
+            UltronConfig,
         )
         from ultron.skills.sources.base import ResolvedSkill
 
@@ -220,9 +220,9 @@ class TestSkillSourcesCommand:
         from unittest.mock import patch
 
         from ultron.core.config import (
-            UltronConfig,
             SkillsConfig,
             SkillSourceConfig,
+            UltronConfig,
         )
 
         cfg = UltronConfig()

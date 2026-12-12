@@ -5,8 +5,8 @@ from __future__ import annotations
 from ultron.core.config import (
     AgentConfig,
     HardwareInfo,
-    UltronConfig,
     ServerConfig,
+    UltronConfig,
     generate_default_toml,
 )
 

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from ultron.core.config import (
     HardwareInfo,
-    UltronConfig,
     LearningConfig,
+    UltronConfig,
     generate_default_toml,
     load_config,
 )

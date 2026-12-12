@@ -545,9 +545,9 @@ class TestSkillManagerOverlayLoading:
         from unittest.mock import patch
 
         from ultron.core.config import (
-            UltronConfig,
             LearningConfig,
             SkillsLearningConfig,
+            UltronConfig,
         )
         from ultron.core.events import EventBus
         from ultron.skills.manager import SkillManager
