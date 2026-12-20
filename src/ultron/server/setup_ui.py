@@ -194,6 +194,8 @@ _SETUP_HTML = """<!doctype html>
     <div class="card">
       <label>User ID</label>
       <input id="uid" value="default" placeholder="e.g. unmesh" />
+      <label>Server API Key (OPENJARVIS_API_KEY)</label>
+      <input id="srvkey" type="password" placeholder="Required on cloud server" />
       <button class="sec" onclick="loadStatus()">Load Status</button>
       <button class="sec" onclick="connectGoogle()">Sign in with Google</button>
     </div>
@@ -235,18 +237,28 @@ _SETUP_HTML = """<!doctype html>
     };
     const $ = (id) => document.getElementById(id);
     const show = (v) => { $('out').textContent = JSON.stringify(v, null, 2); };
+    $('srvkey').value = localStorage.getItem('ultron_srvkey') || '';
+    function hdrs(json){
+      const k = ($('srvkey').value || '').trim();
+      if (k) localStorage.setItem('ultron_srvkey', k);
+      const h = json ? {'Content-Type': 'application/json'} : {};
+      if (k) h['Authorization'] = 'Bearer ' + k;
+      return h;
+    }
     function syncModel(){ $('model').value = defaults[$('provider').value]; }
     function uid(){ return encodeURIComponent($('uid').value || 'default'); }
     function connectGoogle(){
       window.open('/v1/auth/google/login?user_id=' + uid(), '_blank');
     }
     async function loadStatus(){
-      const r = await fetch('/v1/setup/status?user_id=' + uid());
+      const r = await fetch(
+        '/v1/setup/status?user_id=' + uid(), {headers: hdrs(false)}
+      );
       show(await r.json());
     }
     async function saveSetup(){
       const r = await fetch('/v1/setup/save', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
+        method: 'POST', headers: hdrs(true),
         body: JSON.stringify({
           user_id: $('uid').value || 'default',
           ai_provider: $('provider').value,
@@ -262,7 +274,7 @@ _SETUP_HTML = """<!doctype html>
     async function testAI(){
       $('out').textContent = 'Testing...';
       const r = await fetch('/v1/setup/test', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
+        method: 'POST', headers: hdrs(true),
         body: JSON.stringify({ user_id: $('uid').value || 'default' })
       });
       show(await r.json());
