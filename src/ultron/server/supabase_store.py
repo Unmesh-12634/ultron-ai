@@ -199,3 +199,133 @@ def kv_set(key: str, value: str, user_id: str | None = None) -> str:
     )
     r.raise_for_status()
     return value
+
+
+def upsert_user(
+    user_id: str,
+    email: str = "",
+    name: str = "",
+    picture: str = "",
+    home_city: str = "",
+) -> dict[str, Any]:
+    now = time.time()
+    payload: dict[str, Any] = {"user_id": user_id, "updated_at": now}
+    if email:
+        payload["email"] = email
+    if name:
+        payload["name"] = name
+    if picture:
+        payload["picture"] = picture
+    if home_city:
+        payload["home_city"] = home_city
+    r = httpx.post(
+        _rest("ultron_users"),
+        headers=_headers("resolution=merge-duplicates,return=representation"),
+        params={"on_conflict": "user_id"},
+        json=payload,
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    return rows[0] if rows else payload
+
+
+def get_user(user_id: str | None = None) -> dict[str, Any] | None:
+    uid = _uid(user_id)
+    r = httpx.get(
+        _rest("ultron_users"),
+        headers=_headers(),
+        params={"user_id": f"eq.{uid}", "limit": "1"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    return rows[0] if rows else None
+
+
+def save_google_token(
+    token_json: str, email: str = "", user_id: str | None = None
+) -> None:
+    uid = _uid(user_id)
+    upsert_user(uid, email=email)
+    r = httpx.post(
+        _rest("ultron_google_tokens"),
+        headers=_headers("resolution=merge-duplicates"),
+        params={"on_conflict": "user_id"},
+        json={
+            "user_id": uid,
+            "email": email,
+            "token_json": token_json,
+            "updated_at": time.time(),
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+
+
+def get_google_token(user_id: str | None = None) -> str | None:
+    uid = _uid(user_id)
+    r = httpx.get(
+        _rest("ultron_google_tokens"),
+        headers=_headers(),
+        params={"select": "token_json", "user_id": f"eq.{uid}", "limit": "1"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    return str(rows[0]["token_json"]) if rows else None
+
+
+def delete_google_token(user_id: str | None = None) -> None:
+    uid = _uid(user_id)
+    r = httpx.delete(
+        _rest("ultron_google_tokens"),
+        headers=_headers(),
+        params={"user_id": f"eq.{uid}"},
+        timeout=10,
+    )
+    r.raise_for_status()
+
+
+def save_message(
+    role: str,
+    content: str,
+    session_id: str = "default",
+    user_id: str | None = None,
+) -> None:
+    uid = _uid(user_id)
+    r = httpx.post(
+        _rest("ultron_messages"),
+        headers=_headers(),
+        json={
+            "user_id": uid,
+            "session_id": session_id,
+            "role": role,
+            "content": content,
+            "ts": time.time(),
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+
+
+def get_messages(
+    session_id: str = "default",
+    limit: int = 30,
+    user_id: str | None = None,
+) -> list[dict[str, Any]]:
+    uid = _uid(user_id)
+    r = httpx.get(
+        _rest("ultron_messages"),
+        headers=_headers(),
+        params={
+            "select": "role,content,ts",
+            "user_id": f"eq.{uid}",
+            "session_id": f"eq.{session_id}",
+            "order": "id.desc",
+            "limit": str(limit),
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+    return list(reversed(r.json()))

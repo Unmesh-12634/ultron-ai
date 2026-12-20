@@ -167,6 +167,10 @@ def _preview(msg: email.message.Message, limit: int = 300) -> str:
 
 def check_email(limit: int = 5) -> dict[str, Any]:
     """Latest unread inbox messages. Read-only: nothing is marked as read."""
+    from ultron.server import google_oauth
+
+    if google_oauth.is_connected():
+        return google_oauth.check_email(limit)
     addr, pw = _creds()
     limit = max(1, min(int(limit or 5), 10))
     with imaplib.IMAP4_SSL("imap.gmail.com", timeout=20) as imap:
@@ -190,6 +194,11 @@ def check_email(limit: int = 5) -> dict[str, Any]:
 
 
 def send_email(to: str, subject: str, body: str) -> None:
+    from ultron.server import google_oauth
+
+    if google_oauth.is_connected():
+        google_oauth.send_email(to, subject, body)
+        return
     addr, pw = _creds()
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = addr, to, subject
@@ -546,7 +555,16 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                     re.I,
                 ):
                     return "The user did not say who it is for. Ask for the recipient's email address."
-                raw_to = _creds()[0]
+                if os.environ.get("GMAIL_ADDRESS", "").strip():
+                    raw_to = _creds()[0]
+                else:
+                    from ultron.server import google_oauth
+
+                    raw_to = (
+                        google_oauth.user_email()
+                        if google_oauth.is_connected()
+                        else _creds()[0]
+                    )
             to = parseaddr(raw_to)[1]
             if not _EMAIL_RE.match(to) or _PLACEHOLDER.search(to):
                 return (

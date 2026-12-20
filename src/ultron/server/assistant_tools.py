@@ -406,6 +406,10 @@ def _day(raw: str | None) -> date:
 
 
 def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, str]]:
+    from ultron.server import google_oauth
+
+    if google_oauth.is_connected():
+        return google_oauth.calendar_events(day, days)
     import recurring_ical_events
 
     start = datetime.combine(_day(day), datetime.min.time()).astimezone()
@@ -741,7 +745,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         start = _parse_when(args.get("start"), None)
         if not title or start is None:
             return "I need a title and a start time (local 'YYYY-MM-DD HH:MM')."
-        end = start + timedelta(minutes=int(args.get("minutes") or 60))
+        minutes = int(args.get("minutes") or 60)
+        from ultron.server import google_oauth
+
+        if google_oauth.is_connected():
+            created = google_oauth.add_calendar_event(title, start, minutes)
+            return f"Added '{created['summary']}' for {_nice(start)} to your Google Calendar."
+        end = start + timedelta(minutes=minutes)
         fmt = "%Y%m%dT%H%M%S"
         url = (
             "https://calendar.google.com/calendar/render?action=TEMPLATE"

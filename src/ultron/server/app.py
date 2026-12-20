@@ -482,10 +482,11 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
-    from ultron.server import app_tracker, assistant_tools
+    from ultron.server import app_tracker, assistant_tools, google_oauth
     from ultron.server.ultron_brain import ultron_router
 
     app.include_router(ultron_router)
+    app.include_router(google_oauth.router)
     app_tracker.start()  # Windows app-usage sampler (app names only, local DB)
     assistant_tools.start()  # reminders + daily morning brief
     include_all_routes(app)
