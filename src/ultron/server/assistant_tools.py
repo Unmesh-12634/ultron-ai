@@ -186,6 +186,15 @@ def _untrusted(source: str, data: Any) -> dict[str, Any]:
 
 
 def memory_facts(limit: int = 40) -> list[str]:
+    from ultron.server import supabase_store
+
+    if supabase_store.is_enabled():
+        try:
+            return supabase_store.memory_facts(limit)
+        except Exception as exc:
+            logger.warning(
+                "Supabase memory_facts failed, falling back to SQLite: %s", exc
+            )
     with _lock, db() as con:
         return [
             r[0]
@@ -269,6 +278,17 @@ def _telegram(text: str) -> None:
 
 
 def _kv(key: str, value: str | None = None) -> str | None:
+    from ultron.server import supabase_store
+
+    if supabase_store.is_enabled():
+        try:
+            return (
+                supabase_store.kv_set(key, value)
+                if value is not None
+                else supabase_store.kv_get(key)
+            )
+        except Exception as exc:
+            logger.warning("Supabase kv failed, falling back to SQLite: %s", exc)
     with _lock, db() as con:
         if value is not None:
             con.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (key, value))
@@ -279,17 +299,29 @@ def _kv(key: str, value: str | None = None) -> str | None:
 
 def _scheduler() -> None:
     """Fire due reminders and the daily morning brief (checked every 15 s)."""
+    from ultron.server import supabase_store
+
     brief_at = os.environ.get("ULTRON_BRIEF_TIME", "08:00")
     while True:
         try:
-            with _lock, db() as con:
-                due = con.execute(
-                    "SELECT id, text FROM reminders WHERE done=0 AND due<=?",
-                    (time.time(),),
-                ).fetchall()
-                con.executemany(
-                    "UPDATE reminders SET done=1 WHERE id=?", [(r[0],) for r in due]
-                )
+            due: list[tuple[int, str]] = []
+            if supabase_store.is_enabled():
+                try:
+                    due = supabase_store.pop_due_reminders(time.time())
+                except Exception as exc:
+                    logger.warning(
+                        "Supabase due reminders failed, falling back to SQLite: %s", exc
+                    )
+                    due = []
+            if not due:
+                with _lock, db() as con:
+                    due = con.execute(
+                        "SELECT id, text FROM reminders WHERE done=0 AND due<=?",
+                        (time.time(),),
+                    ).fetchall()
+                    con.executemany(
+                        "UPDATE reminders SET done=1 WHERE id=?", [(r[0],) for r in due]
+                    )
             for _id, text in due:
                 push_event("reminder", f"Reminder: {text}")
                 _telegram(f"⏰ Reminder: {text}")
@@ -578,6 +610,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "Nothing to remember."
         if looks_secret(fact):
             return "I don't store passwords, codes or keys. Keep those in a password manager."
+        from ultron.server import supabase_store
+
+        if supabase_store.is_enabled():
+            try:
+                supabase_store.remember(fact)
+                return f"Remembered: {fact}"
+            except Exception as exc:
+                logger.warning(
+                    "Supabase remember failed, falling back to SQLite: %s", exc
+                )
         with _lock, db() as con:
             con.execute(
                 "INSERT OR IGNORE INTO memory (fact, ts) VALUES (?,?)",
@@ -592,6 +634,18 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         words = str(args.get("fact", "")).strip()
         if not words or not _asked(said, r"\b(forget|delete|remove|erase|bhool)\b"):
             return "Only forget things when the user asks."
+        from ultron.server import supabase_store
+
+        if supabase_store.is_enabled():
+            try:
+                n = supabase_store.forget(words)
+                return (
+                    f"Forgot {n} thing(s)." if n else "I had nothing like that saved."
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Supabase forget failed, falling back to SQLite: %s", exc
+                )
         with _lock, db() as con:
             n = con.execute(
                 "DELETE FROM memory WHERE fact LIKE ?", (f"%{words}%",)
@@ -612,6 +666,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "I need what to remind about and when (local 'YYYY-MM-DD HH:MM' or in_minutes)."
         if when < datetime.now() - timedelta(minutes=1):
             return f"{when:%Y-%m-%d %H:%M} is in the past. Ask the user for the right time."
+        from ultron.server import supabase_store
+
+        if supabase_store.is_enabled():
+            try:
+                supabase_store.add_reminder(when.timestamp(), text)
+                return f"Reminder set for {_nice(when)}: {text}"
+            except Exception as exc:
+                logger.warning(
+                    "Supabase set_reminder failed, falling back to SQLite: %s", exc
+                )
         with _lock, db() as con:
             con.execute(
                 "INSERT INTO reminders (due, text) VALUES (?,?)",
@@ -620,10 +684,21 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"Reminder set for {_nice(when)}: {text}"
 
     if name == "list_reminders":
-        with _lock, db() as con:
-            rows = con.execute(
-                "SELECT id, due, text FROM reminders WHERE done=0 ORDER BY due"
-            ).fetchall()
+        from ultron.server import supabase_store
+
+        rows: list[tuple[int, float, str]] | None = None
+        if supabase_store.is_enabled():
+            try:
+                rows = supabase_store.list_reminders()
+            except Exception as exc:
+                logger.warning(
+                    "Supabase list_reminders failed, falling back to SQLite: %s", exc
+                )
+        if rows is None:
+            with _lock, db() as con:
+                rows = con.execute(
+                    "SELECT id, due, text FROM reminders WHERE done=0 ORDER BY due"
+                ).fetchall()
         return {
             "reminders": [
                 {"id": i, "when": _nice(datetime.fromtimestamp(d)), "text": t}
@@ -633,6 +708,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "cancel_reminder":
         key = str(args.get("id_or_text", "")).strip()
+        from ultron.server import supabase_store
+
+        if supabase_store.is_enabled():
+            try:
+                n = supabase_store.cancel_reminder(key)
+                return f"Cancelled {n} reminder(s)." if n else "No matching reminder."
+            except Exception as exc:
+                logger.warning(
+                    "Supabase cancel_reminder failed, falling back to SQLite: %s", exc
+                )
         with _lock, db() as con:
             if key.isdigit():
                 n = con.execute(

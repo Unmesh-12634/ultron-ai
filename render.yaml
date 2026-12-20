@@ -1,6 +1,6 @@
 # Render Blueprint for the Ultron FastAPI server.
 # Deploys src/ultron/server/app.py via deploy/docker/Dockerfile.
-# Apply at: https://dashboard.render.com/blueprint/new?repo=https://github.com/codeWithNitish01/OpenUltron
+# Apply at: https://dashboard.render.com/blueprint/new?repo=https://github.com/Unmesh-12634/ultron-ai
 services:
   - type: web
     name: openjarvis-server
@@ -45,3 +45,9 @@ services:
       # docs/deployment/render.md before storing credentials or durable state.
       - key: OPENJARVIS_HOME
         value: /home/openjarvis/.openjarvis
+
+      # External Supabase persistence (survives ephemeral container restarts)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
