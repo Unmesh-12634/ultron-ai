@@ -2,6 +2,7 @@
 
 Activated automatically when SUPABASE_URL and SUPABASE_SECRET_KEY (or
 SUPABASE_SERVICE_ROLE_KEY / SUPABASE_KEY) are set in the environment.
+All records are isolated per user_id (defaults to ULTRON_USER_ID or 'default').
 Uses PostgREST over httpx so no extra database driver is required.
 """
 
@@ -25,6 +26,11 @@ def _config() -> tuple[str, str]:
         or os.environ.get("SUPABASE_KEY", "").strip()
     )
     return url, key
+
+
+def _uid(user_id: str | None = None) -> str:
+    val = (user_id or os.environ.get("ULTRON_USER_ID", "")).strip()
+    return val or "default"
 
 
 def is_enabled() -> bool:
@@ -67,66 +73,82 @@ def health_check() -> dict[str, Any]:
         return {"enabled": True, "ok": False, "error": str(exc)}
 
 
-def memory_facts(limit: int = 40) -> list[str]:
+def memory_facts(limit: int = 40, user_id: str | None = None) -> list[str]:
+    uid = _uid(user_id)
     r = httpx.get(
         _rest("ultron_memory"),
         headers=_headers(),
-        params={"select": "fact", "order": "id.desc", "limit": str(limit)},
+        params={
+            "select": "fact",
+            "user_id": f"eq.{uid}",
+            "order": "id.desc",
+            "limit": str(limit),
+        },
         timeout=10,
     )
     r.raise_for_status()
     return [row["fact"] for row in r.json()]
 
 
-def remember(fact: str) -> None:
+def remember(fact: str, user_id: str | None = None) -> None:
+    uid = _uid(user_id)
     r = httpx.post(
         _rest("ultron_memory"),
         headers=_headers("resolution=ignore-duplicates"),
-        params={"on_conflict": "fact"},
-        json={"fact": fact, "ts": time.time()},
+        params={"on_conflict": "user_id,fact"},
+        json={"user_id": uid, "fact": fact, "ts": time.time()},
         timeout=10,
     )
     r.raise_for_status()
 
 
-def forget(words: str) -> int:
+def forget(words: str, user_id: str | None = None) -> int:
+    uid = _uid(user_id)
     r = httpx.delete(
         _rest("ultron_memory"),
         headers=_headers("return=representation"),
-        params={"fact": f"ilike.*{words}*"},
+        params={"user_id": f"eq.{uid}", "fact": f"ilike.*{words}*"},
         timeout=10,
     )
     r.raise_for_status()
     return len(r.json())
 
 
-def add_reminder(due: float, text: str) -> None:
+def add_reminder(due: float, text: str, user_id: str | None = None) -> None:
+    uid = _uid(user_id)
     r = httpx.post(
         _rest("ultron_reminders"),
         headers=_headers(),
-        json={"due": due, "text": text, "done": 0},
+        json={"user_id": uid, "due": due, "text": text, "done": 0},
         timeout=10,
     )
     r.raise_for_status()
 
 
-def list_reminders() -> list[tuple[int, float, str]]:
+def list_reminders(user_id: str | None = None) -> list[tuple[int, float, str]]:
+    uid = _uid(user_id)
     r = httpx.get(
         _rest("ultron_reminders"),
         headers=_headers(),
-        params={"select": "id,due,text", "done": "eq.0", "order": "due.asc"},
+        params={
+            "select": "id,due,text",
+            "user_id": f"eq.{uid}",
+            "done": "eq.0",
+            "order": "due.asc",
+        },
         timeout=10,
     )
     r.raise_for_status()
     return [(int(row["id"]), float(row["due"]), str(row["text"])) for row in r.json()]
 
 
-def cancel_reminder(key: str) -> int:
-    params = (
-        {"done": "eq.0", "id": f"eq.{int(key)}"}
-        if key.isdigit()
-        else {"done": "eq.0", "text": f"ilike.*{key}*"}
-    )
+def cancel_reminder(key: str, user_id: str | None = None) -> int:
+    uid = _uid(user_id)
+    params: dict[str, str] = {"user_id": f"eq.{uid}", "done": "eq.0"}
+    if key.isdigit():
+        params["id"] = f"eq.{int(key)}"
+    else:
+        params["text"] = f"ilike.*{key}*"
     r = httpx.patch(
         _rest("ultron_reminders"),
         headers=_headers("return=representation"),
@@ -138,11 +160,14 @@ def cancel_reminder(key: str) -> int:
     return len(r.json())
 
 
-def pop_due_reminders(now_ts: float) -> list[tuple[int, str]]:
+def pop_due_reminders(
+    now_ts: float, user_id: str | None = None
+) -> list[tuple[int, str]]:
+    uid = _uid(user_id)
     r = httpx.patch(
         _rest("ultron_reminders"),
         headers=_headers("return=representation"),
-        params={"done": "eq.0", "due": f"lte.{now_ts}"},
+        params={"user_id": f"eq.{uid}", "done": "eq.0", "due": f"lte.{now_ts}"},
         json={"done": 1},
         timeout=10,
     )
@@ -150,11 +175,12 @@ def pop_due_reminders(now_ts: float) -> list[tuple[int, str]]:
     return [(int(row["id"]), str(row["text"])) for row in r.json()]
 
 
-def kv_get(key: str) -> str | None:
+def kv_get(key: str, user_id: str | None = None) -> str | None:
+    uid = _uid(user_id)
     r = httpx.get(
         _rest("ultron_kv"),
         headers=_headers(),
-        params={"select": "v", "k": f"eq.{key}", "limit": "1"},
+        params={"select": "v", "user_id": f"eq.{uid}", "k": f"eq.{key}", "limit": "1"},
         timeout=10,
     )
     r.raise_for_status()
@@ -162,12 +188,13 @@ def kv_get(key: str) -> str | None:
     return str(rows[0]["v"]) if rows else None
 
 
-def kv_set(key: str, value: str) -> str:
+def kv_set(key: str, value: str, user_id: str | None = None) -> str:
+    uid = _uid(user_id)
     r = httpx.post(
         _rest("ultron_kv"),
         headers=_headers("resolution=merge-duplicates"),
-        params={"on_conflict": "k"},
-        json={"k": key, "v": value},
+        params={"on_conflict": "user_id,k"},
+        json={"user_id": uid, "k": key, "v": value},
         timeout=10,
     )
     r.raise_for_status()
