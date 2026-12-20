@@ -85,6 +85,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         endpoints. This only applies when an API key is configured at all, so
         keyless local use is unchanged.
         """
+        if path in ("/v1/auth/google/login", "/v1/auth/google/callback"):
+            return False
         return (
             path.startswith("/v1/")
             or path.startswith("/api/")
