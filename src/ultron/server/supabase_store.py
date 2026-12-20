@@ -59,22 +59,25 @@ def health_check() -> dict[str, Any]:
     if not is_enabled():
         return {"enabled": False, "ok": False}
     try:
+        url, _ = _config()
         r = httpx.get(_rest(""), headers=_headers(), timeout=10)
         r.raise_for_status()
         paths = r.json().get("paths", {})
-        tables = [
-            t
-            for t in (
-                "/ultron_users",
-                "/ultron_google_tokens",
-                "/ultron_memory",
-                "/ultron_reminders",
-                "/ultron_kv",
-                "/ultron_messages",
-            )
-            if t in paths
-        ]
-        return {"enabled": True, "ok": True, "tables": tables}
+        expected = (
+            "/ultron_users",
+            "/ultron_google_tokens",
+            "/ultron_connections",
+            "/ultron_notes",
+            "/ultron_media",
+            "/ultron_memory",
+            "/ultron_reminders",
+            "/ultron_kv",
+            "/ultron_messages",
+        )
+        tables = [t for t in expected if t in paths]
+        rb = httpx.get(f"{url}/storage/v1/bucket", headers=_headers(), timeout=10)
+        buckets = [b["name"] for b in rb.json()] if rb.status_code == 200 else []
+        return {"enabled": True, "ok": True, "tables": tables, "buckets": buckets}
     except Exception as exc:
         logger.warning("Supabase health check failed: %s", exc)
         return {"enabled": True, "ok": False, "error": str(exc)}
@@ -336,3 +339,215 @@ def get_messages(
     )
     r.raise_for_status()
     return list(reversed(r.json()))
+
+
+def upsert_connection(
+    provider: str,
+    account_label: str = "",
+    status: str = "connected",
+    metadata: dict[str, Any] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    uid = _uid(user_id)
+    r = httpx.post(
+        _rest("ultron_connections"),
+        headers=_headers("resolution=merge-duplicates,return=representation"),
+        params={"on_conflict": "user_id,provider,account_label"},
+        json={
+            "user_id": uid,
+            "provider": provider,
+            "account_label": account_label,
+            "status": status,
+            "metadata": metadata or {},
+            "updated_at": time.time(),
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    return rows[0] if rows else {}
+
+
+def list_connections(user_id: str | None = None) -> list[dict[str, Any]]:
+    uid = _uid(user_id)
+    r = httpx.get(
+        _rest("ultron_connections"),
+        headers=_headers(),
+        params={"user_id": f"eq.{uid}", "order": "provider.asc"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def delete_connection(
+    provider: str, account_label: str = "", user_id: str | None = None
+) -> int:
+    uid = _uid(user_id)
+    params = {"user_id": f"eq.{uid}", "provider": f"eq.{provider}"}
+    if account_label:
+        params["account_label"] = f"eq.{account_label}"
+    r = httpx.delete(
+        _rest("ultron_connections"),
+        headers=_headers("return=representation"),
+        params=params,
+        timeout=10,
+    )
+    r.raise_for_status()
+    return len(r.json())
+
+
+def save_note(
+    content: str,
+    title: str = "",
+    tags: list[str] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    uid = _uid(user_id)
+    now = time.time()
+    r = httpx.post(
+        _rest("ultron_notes"),
+        headers=_headers("return=representation"),
+        json={
+            "user_id": uid,
+            "title": title,
+            "content": content,
+            "tags": tags or [],
+            "created_at": now,
+            "updated_at": now,
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    return rows[0] if rows else {}
+
+
+def list_notes(limit: int = 50, user_id: str | None = None) -> list[dict[str, Any]]:
+    uid = _uid(user_id)
+    r = httpx.get(
+        _rest("ultron_notes"),
+        headers=_headers(),
+        params={
+            "user_id": f"eq.{uid}",
+            "order": "updated_at.desc",
+            "limit": str(limit),
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def delete_note(note_id: int, user_id: str | None = None) -> int:
+    uid = _uid(user_id)
+    r = httpx.delete(
+        _rest("ultron_notes"),
+        headers=_headers("return=representation"),
+        params={"user_id": f"eq.{uid}", "id": f"eq.{int(note_id)}"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    return len(r.json())
+
+
+def _bucket_for_kind(kind: str) -> str:
+    return {
+        "image": "ultron-images",
+        "video": "ultron-videos",
+    }.get(kind, "ultron-files")
+
+
+def upload_media(
+    kind: str,
+    filename: str,
+    data: bytes,
+    mime_type: str = "application/octet-stream",
+    title: str = "",
+    metadata: dict[str, Any] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    uid = _uid(user_id)
+    bucket = _bucket_for_kind(kind)
+    safe_name = os.path.basename(filename).replace(" ", "_")
+    storage_path = f"{uid}/{int(time.time())}_{safe_name}"
+    url, key = _config()
+    up = httpx.post(
+        f"{url}/storage/v1/object/{bucket}/{storage_path}",
+        headers={
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": mime_type,
+            "x-upsert": "true",
+        },
+        content=data,
+        timeout=60,
+    )
+    up.raise_for_status()
+    rec = httpx.post(
+        _rest("ultron_media"),
+        headers=_headers("return=representation"),
+        json={
+            "user_id": uid,
+            "kind": kind,
+            "title": title or safe_name,
+            "bucket": bucket,
+            "storage_path": storage_path,
+            "mime_type": mime_type,
+            "size_bytes": len(data),
+            "metadata": metadata or {},
+        },
+        timeout=10,
+    )
+    rec.raise_for_status()
+    rows = rec.json()
+    return rows[0] if rows else {}
+
+
+def list_media(
+    kind: str | None = None, limit: int = 50, user_id: str | None = None
+) -> list[dict[str, Any]]:
+    uid = _uid(user_id)
+    params: dict[str, str] = {
+        "user_id": f"eq.{uid}",
+        "order": "created_at.desc",
+        "limit": str(limit),
+    }
+    if kind:
+        params["kind"] = f"eq.{kind}"
+    r = httpx.get(_rest("ultron_media"), headers=_headers(), params=params, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def get_signed_url(bucket: str, storage_path: str, expires_in: int = 3600) -> str:
+    url, key = _config()
+    r = httpx.post(
+        f"{url}/storage/v1/object/sign/{bucket}/{storage_path}",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        json={"expiresIn": expires_in},
+        timeout=10,
+    )
+    r.raise_for_status()
+    signed = r.json().get("signedURL", "")
+    return f"{url}/storage/v1{signed}" if signed else ""
+
+
+def delete_media(media_id: int, user_id: str | None = None) -> int:
+    uid = _uid(user_id)
+    r = httpx.delete(
+        _rest("ultron_media"),
+        headers=_headers("return=representation"),
+        params={"user_id": f"eq.{uid}", "id": f"eq.{int(media_id)}"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = r.json()
+    url, key = _config()
+    for row in rows:
+        httpx.delete(
+            f"{url}/storage/v1/object/{row['bucket']}/{row['storage_path']}",
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=10,
+        )
+    return len(rows)
