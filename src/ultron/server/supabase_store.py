@@ -64,7 +64,14 @@ def health_check() -> dict[str, Any]:
         paths = r.json().get("paths", {})
         tables = [
             t
-            for t in ("/ultron_memory", "/ultron_reminders", "/ultron_kv")
+            for t in (
+                "/ultron_users",
+                "/ultron_google_tokens",
+                "/ultron_memory",
+                "/ultron_reminders",
+                "/ultron_kv",
+                "/ultron_messages",
+            )
             if t in paths
         ]
         return {"enabled": True, "ok": True, "tables": tables}

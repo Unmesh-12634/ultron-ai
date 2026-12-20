@@ -117,7 +117,8 @@ def get_credentials(user_id: str | None = None):
     raw = _load_token_json(user_id=user_id)
     if not raw:
         raise RuntimeError(
-            "Google account not connected yet. Sign in at /v1/auth/google/login or run Connect Google.cmd."
+            "Google account not connected yet. "
+            "Sign in at /v1/auth/google/login or run Connect Google.cmd."
         )
     creds = Credentials.from_authorized_user_info(json.loads(raw), SCOPES)
     if creds.expired and creds.refresh_token:
@@ -158,7 +159,8 @@ def connect_interactive(user_id: str | None = None) -> str:
     cfg = _client_config()
     if cfg is None:
         raise FileNotFoundError(
-            f"Missing Google OAuth client: set GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET or place {credentials_path()}."
+            "Missing Google OAuth client: set GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET "
+            f"or place {credentials_path()}."
         )
     flow = InstalledAppFlow.from_client_config(cfg, SCOPES)
     creds = flow.run_local_server(port=0, prompt="consent")
@@ -343,7 +345,10 @@ def google_oauth_login(request: Request, user_id: str | None = None):
     if cfg is None:
         raise HTTPException(
             status_code=503,
-            detail="Google OAuth is not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).",
+            detail=(
+                "Google OAuth is not configured "
+                "(set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)."
+            ),
         )
     uid = supabase_store._uid(user_id)
     flow = Flow.from_client_config(
