@@ -1,5 +1,5 @@
 # Pin the minimum toolchain supported by the workspace dependencies.
-# uuid 1.27 requires Rust 1.89.
+# ordered-float 5.5.1 requires Rust 1.90+; matched to CI security toolchain 1.97.
 [toolchain]
-channel = "1.89"
+channel = "1.97"
 components = ["rustfmt", "clippy"]
