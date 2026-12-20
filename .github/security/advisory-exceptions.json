@@ -45,6 +45,39 @@
       "reason": "No patched orjson release exists on PyPI (even 3.13.0 has fixed_in=[]). Its only locked parents are dspy 3.5.0 and lmnr 0.7.42, and Ultron does not import orjson directly. Track until an upstream patched release is published.",
       "upstream": "https://osv.dev/vulnerability/PYSEC-2026-4403",
       "expires": "2027-03-19"
+    },
+    {
+      "lockfile": "frontend/src-tauri/Cargo.lock",
+      "package": "zvariant",
+      "version": "5.15.1",
+      "advisories": [
+        "RUSTSEC-2026-0370"
+      ],
+      "reason": "The current OS credential-store backend requires the Zbus 5 wire-format stack. This maintenance-only notice reflects its move into Zbus 6, and removing it requires a separate credential-backend migration.",
+      "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0370.html",
+      "expires": "2027-03-19"
+    },
+    {
+      "lockfile": "frontend/src-tauri/Cargo.lock",
+      "package": "zbus_names",
+      "version": "4.3.5",
+      "advisories": [
+        "RUSTSEC-2026-0371"
+      ],
+      "reason": "The current OS credential-store backend requires Zbus 5 name types. This is a maintenance-only migration notice; retain the working credential backend until a separately validated Zbus 6 migration.",
+      "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0371.html",
+      "expires": "2027-03-19"
+    },
+    {
+      "lockfile": "frontend/src-tauri/Cargo.lock",
+      "package": "zvariant_derive",
+      "version": "5.15.1",
+      "advisories": [
+        "RUSTSEC-2026-0372"
+      ],
+      "reason": "The current OS credential-store backend requires Zbus 5 derive macros. This is a maintenance-only migration notice, not a vulnerability; changing the backend requires separate credential persistence validation.",
+      "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html",
+      "expires": "2027-03-19"
     }
   ]
 }
