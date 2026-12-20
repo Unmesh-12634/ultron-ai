@@ -22,7 +22,7 @@ members = [
 
 # uuid 1.27 requires Rust 1.89; keep this aligned with rust-toolchain.toml.
 [workspace.package]
-rust-version = "1.89"
+rust-version = "1.97"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
