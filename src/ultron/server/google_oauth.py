@@ -420,8 +420,13 @@ def google_oauth_callback(request: Request, code: str, state: str = ""):
         f"<html><body style='font-family:sans-serif;background:#07080c;color:#eef2f7;"
         f"padding:2rem;'><h2>Google Connected</h2>"
         f"<p>Signed in as <b>{info['email']}</b> (user_id: <code>{uid}</code>).</p>"
-        f"<p><a href='/setup' style='color:#ff2a1f;'>Return to ULTRON Setup</a></p>"
-        f"</body></html>"
+        f"<p>Redirecting to ULTRON Setup...</p>"
+        f"<script>(async()=>{{if(navigator.serviceWorker){{const rs=await "
+        f"navigator.serviceWorker.getRegistrations();for(const r of rs)await "
+        f"r.unregister();}}location.replace('/setup?google=connected&user_id="
+        f"{uid}&email={info['email']}');}})();</script>"
+        f"</body></html>",
+        headers={"Cache-Control": "no-store"},
     )
 
 

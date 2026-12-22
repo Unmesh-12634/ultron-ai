@@ -277,8 +277,13 @@ _SETUP_HTML = """<!doctype html>
     };
     const $ = (id) => document.getElementById(id);
     const show = (v) => { $('out').textContent = JSON.stringify(v, null, 2); };
-    $('uid').value = localStorage.getItem('ultron_uid') || 'default';
+    const qp = new URLSearchParams(window.location.search);
+    $('uid').value =
+      qp.get('user_id') || localStorage.getItem('ultron_uid') || 'default';
     $('srvkey').value = localStorage.getItem('ultron_srvkey') || '';
+    if (qp.get('google') === 'connected' && $('srvkey').value) {
+      setTimeout(signIn, 100);
+    }
     function hdrs(json){
       const k = ($('srvkey').value || '').trim();
       const u = ($('uid').value || 'default').trim();
@@ -351,7 +356,7 @@ _SETUP_HTML = """<!doctype html>
 
 @router.get("/setup", response_class=HTMLResponse)
 def setup_page() -> HTMLResponse:
-    return HTMLResponse(_SETUP_HTML)
+    return HTMLResponse(_SETUP_HTML, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/privacy", response_class=HTMLResponse)
