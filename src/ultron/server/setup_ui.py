@@ -352,3 +352,16 @@ _SETUP_HTML = """<!doctype html>
 @router.get("/setup", response_class=HTMLResponse)
 def setup_page() -> HTMLResponse:
     return HTMLResponse(_SETUP_HTML)
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+def privacy_page() -> HTMLResponse:
+    return HTMLResponse(
+        "<html><body style='font-family:sans-serif;background:#07080c;"
+        "color:#eef2f7;padding:2rem;max-width:640px;margin:0 auto;'>"
+        "<h2>OpenUltron Privacy Policy</h2>"
+        "<p>OpenUltron uses Google Sign-In solely to identify your account "
+        "(email, name, and profile picture) and store your workspace "
+        "configuration in your Supabase database. We do not sell or share "
+        "your data with third parties.</p></body></html>"
+    )
