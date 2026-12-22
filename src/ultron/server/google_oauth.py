@@ -1,10 +1,7 @@
-"""Real Google OAuth2 integration for OpenUltron (Gmail + Calendar + Drive + Profile).
+"""Real Google OAuth2 integration for OpenUltron (Gmail + Calendar + Profile).
 
-Supports:
-- Env-var OAuth client (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET) for cloud/Render
-- File-based OAuth client ($OPENJARVIS_HOME/google_credentials.json) for local PC
-- Per-user token persistence in Supabase (ultron_google_tokens + ultron_users)
-  with automatic fallback to local $OPENJARVIS_HOME/google_token.json
+Uses pure httpx against Google's OAuth2, Gmail, and Calendar REST APIs so it
+works in minimal Docker/Render containers without extra SDK dependencies.
 """
 
 from __future__ import annotations
@@ -15,11 +12,14 @@ import logging
 import os
 import re
 import secrets
+import time
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -37,6 +37,12 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/drive.readonly",
 ]
+
+_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
+_GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+_CAL_BASE = "https://www.googleapis.com/calendar/v3/calendars/primary"
 
 _PENDING_STATES: dict[str, str] = {}
 
@@ -56,26 +62,22 @@ def token_path() -> Path:
     return _home_dir() / "google_token.json"
 
 
-def _client_config() -> dict[str, Any] | None:
+def _client_creds() -> tuple[str, str] | None:
     cid = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
     csec = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
     if cid and csec:
-        return {
-            "web": {
-                "client_id": cid,
-                "client_secret": csec,
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-            }
-        }
+        return cid, csec
     cpath = credentials_path()
     if cpath.is_file():
-        return json.loads(cpath.read_text(encoding="utf-8"))
+        raw = json.loads(cpath.read_text(encoding="utf-8"))
+        sec = raw.get("web") or raw.get("installed") or {}
+        if sec.get("client_id") and sec.get("client_secret"):
+            return str(sec["client_id"]), str(sec["client_secret"])
     return None
 
 
 def is_configured() -> bool:
-    return _client_config() is not None
+    return _client_creds() is not None
 
 
 def _save_token(token_json: str, email: str = "", user_id: str | None = None) -> None:
@@ -110,41 +112,55 @@ def is_connected(user_id: str | None = None) -> bool:
     return _load_token_json(user_id=user_id) is not None
 
 
-def get_credentials(user_id: str | None = None):
-    from google.auth.transport.requests import Request as GoogleRequest
-    from google.oauth2.credentials import Credentials
-
+def _access_token(user_id: str | None = None) -> str:
     raw = _load_token_json(user_id=user_id)
     if not raw:
         raise RuntimeError(
             "Google account not connected yet. "
             "Sign in at /v1/auth/google/login or run Connect Google.cmd."
         )
-    creds = Credentials.from_authorized_user_info(json.loads(raw), SCOPES)
-    if creds.expired and creds.refresh_token:
-        creds.refresh(GoogleRequest())
-        _save_token(creds.to_json(), user_id=user_id)
-    if not creds.valid:
-        raise RuntimeError("Google OAuth token is invalid; please sign in again.")
-    return creds
-
-
-def _service(api: str, version: str, user_id: str | None = None):
-    from googleapiclient.discovery import build
-
-    return build(
-        api,
-        version,
-        credentials=get_credentials(user_id=user_id),
-        cache_discovery=False,
+    data = json.loads(raw)
+    tok = str(data.get("token") or data.get("access_token") or "")
+    exp = float(data.get("expires_at", 0) or 0)
+    if tok and (exp == 0 or time.time() < exp - 60):
+        return tok
+    refresh = str(data.get("refresh_token", ""))
+    creds = _client_creds()
+    if not refresh or not creds:
+        if tok:
+            return tok
+        raise RuntimeError("Google OAuth token expired; please sign in again.")
+    r = httpx.post(
+        _TOKEN_URL,
+        data={
+            "client_id": creds[0],
+            "client_secret": creds[1],
+            "refresh_token": refresh,
+            "grant_type": "refresh_token",
+        },
+        timeout=15,
     )
+    r.raise_for_status()
+    refreshed = r.json()
+    data["access_token"] = refreshed["access_token"]
+    data["token"] = refreshed["access_token"]
+    data["expires_at"] = time.time() + int(refreshed.get("expires_in", 3600))
+    _save_token(json.dumps(data), user_id=user_id)
+    return data["access_token"]
 
 
-def _fetch_userinfo(creds) -> dict[str, str]:
-    from googleapiclient.discovery import build
+def _auth_headers(user_id: str | None = None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {_access_token(user_id=user_id)}"}
 
-    oauth2 = build("oauth2", "v2", credentials=creds, cache_discovery=False)
-    info = oauth2.userinfo().get().execute()
+
+def _fetch_userinfo(access_token: str) -> dict[str, str]:
+    r = httpx.get(
+        _USERINFO_URL,
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=15,
+    )
+    r.raise_for_status()
+    info = r.json()
     return {
         "email": str(info.get("email", "")).strip(),
         "name": str(info.get("name", "")).strip(),
@@ -152,35 +168,10 @@ def _fetch_userinfo(creds) -> dict[str, str]:
     }
 
 
-def connect_interactive(user_id: str | None = None) -> str:
-    """Launch local browser OAuth2 login and save token."""
-    from google_auth_oauthlib.flow import InstalledAppFlow
-
-    cfg = _client_config()
-    if cfg is None:
-        raise FileNotFoundError(
-            "Missing Google OAuth client: set GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET "
-            f"or place {credentials_path()}."
-        )
-    flow = InstalledAppFlow.from_client_config(cfg, SCOPES)
-    creds = flow.run_local_server(port=0, prompt="consent")
-    info = _fetch_userinfo(creds)
-    if supabase_store.is_enabled():
-        uid = supabase_store._uid(user_id)
-        supabase_store.upsert_user(
-            uid,
-            email=info["email"],
-            name=info["name"],
-            picture=info["picture"],
-        )
-    _save_token(creds.to_json(), email=info["email"], user_id=user_id)
-    return info["email"]
-
-
 def user_email(user_id: str | None = None) -> str:
-    gmail = _service("gmail", "v1", user_id=user_id)
-    profile = gmail.users().getProfile(userId="me").execute()
-    return str(profile.get("emailAddress", "")).strip()
+    r = httpx.get(f"{_GMAIL_BASE}/profile", headers=_auth_headers(user_id), timeout=15)
+    r.raise_for_status()
+    return str(r.json().get("emailAddress", "")).strip()
 
 
 def _header(headers: list[dict[str, str]], name: str) -> str:
@@ -193,29 +184,33 @@ def _header(headers: list[dict[str, str]], name: str) -> str:
 
 def check_email(limit: int = 5, user_id: str | None = None) -> dict[str, Any]:
     """Read latest unread inbox messages via Gmail API without marking them read."""
-    gmail = _service("gmail", "v1", user_id=user_id)
+    hdrs = _auth_headers(user_id)
     limit = max(1, min(int(limit or 5), 10))
-    res = (
-        gmail.users()
-        .messages()
-        .list(userId="me", q="is:unread in:inbox", maxResults=limit)
-        .execute()
+    res = httpx.get(
+        f"{_GMAIL_BASE}/messages",
+        headers=hdrs,
+        params={"q": "is:unread in:inbox", "maxResults": str(limit)},
+        timeout=15,
     )
-    items = res.get("messages", []) or []
-    unread_total = int(res.get("resultSizeEstimate", len(items)))
+    res.raise_for_status()
+    body = res.json()
+    items = body.get("messages", []) or []
+    unread_total = int(body.get("resultSizeEstimate", len(items)))
     out = []
     for item in items:
-        msg = (
-            gmail.users()
-            .messages()
-            .get(
-                userId="me",
-                id=item["id"],
-                format="metadata",
-                metadataHeaders=["From", "Subject", "Date"],
-            )
-            .execute()
+        mr = httpx.get(
+            f"{_GMAIL_BASE}/messages/{item['id']}",
+            headers=hdrs,
+            params=[
+                ("format", "metadata"),
+                ("metadataHeaders", "From"),
+                ("metadataHeaders", "Subject"),
+                ("metadataHeaders", "Date"),
+            ],
+            timeout=15,
         )
+        mr.raise_for_status()
+        msg = mr.json()
         headers = msg.get("payload", {}).get("headers", [])
         snippet = re.sub(r"\s+", " ", str(msg.get("snippet", ""))).strip()[:300]
         out.append(
@@ -231,7 +226,7 @@ def check_email(limit: int = 5, user_id: str | None = None) -> dict[str, Any]:
 
 def send_email(to: str, subject: str, body: str, user_id: str | None = None) -> None:
     """Send an email via Gmail API (only called after explicit user confirmation)."""
-    gmail = _service("gmail", "v1", user_id=user_id)
+    hdrs = _auth_headers(user_id)
     msg = EmailMessage()
     sender = user_email(user_id=user_id)
     if sender:
@@ -240,7 +235,13 @@ def send_email(to: str, subject: str, body: str, user_id: str | None = None) -> 
     msg["Subject"] = subject
     msg.set_content(body)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
-    gmail.users().messages().send(userId="me", body={"raw": raw}).execute()
+    r = httpx.post(
+        f"{_GMAIL_BASE}/messages/send",
+        headers=hdrs,
+        json={"raw": raw},
+        timeout=15,
+    )
+    r.raise_for_status()
 
 
 def _parse_day(raw: str | None) -> date:
@@ -258,23 +259,23 @@ def calendar_events(
     day: str | None = "today", days: int = 1, user_id: str | None = None
 ) -> list[dict[str, str]]:
     """List primary Google Calendar events for the given day range."""
-    cal = _service("calendar", "v3", user_id=user_id)
     start = datetime.combine(_parse_day(day), datetime.min.time()).astimezone()
     end = start + timedelta(days=max(1, min(int(days or 1), 7)))
-    res = (
-        cal.events()
-        .list(
-            calendarId="primary",
-            timeMin=start.isoformat(),
-            timeMax=end.isoformat(),
-            singleEvents=True,
-            orderBy="startTime",
-            maxResults=25,
-        )
-        .execute()
+    r = httpx.get(
+        f"{_CAL_BASE}/events",
+        headers=_auth_headers(user_id),
+        params={
+            "timeMin": start.isoformat(),
+            "timeMax": end.isoformat(),
+            "singleEvents": "true",
+            "orderBy": "startTime",
+            "maxResults": "25",
+        },
+        timeout=15,
     )
+    r.raise_for_status()
     out = []
-    for ev in res.get("items", []) or []:
+    for ev in r.json().get("items", []) or []:
         st = ev.get("start", {})
         if "dateTime" in st:
             when = datetime.fromisoformat(st["dateTime"]).astimezone()
@@ -296,15 +297,20 @@ def add_calendar_event(
     title: str, start: datetime, minutes: int = 60, user_id: str | None = None
 ) -> dict[str, Any]:
     """Create an event directly on the user's primary Google Calendar."""
-    cal = _service("calendar", "v3", user_id=user_id)
     local_start = start.astimezone()
     local_end = local_start + timedelta(minutes=minutes)
-    body = {
-        "summary": title,
-        "start": {"dateTime": local_start.isoformat()},
-        "end": {"dateTime": local_end.isoformat()},
-    }
-    created = cal.events().insert(calendarId="primary", body=body).execute()
+    r = httpx.post(
+        f"{_CAL_BASE}/events",
+        headers=_auth_headers(user_id),
+        json={
+            "summary": title,
+            "start": {"dateTime": local_start.isoformat()},
+            "end": {"dateTime": local_end.isoformat()},
+        },
+        timeout=15,
+    )
+    r.raise_for_status()
+    created = r.json()
     return {
         "summary": created.get("summary", title),
         "htmlLink": created.get("htmlLink", ""),
@@ -315,7 +321,11 @@ def _redirect_uri(request: Request) -> str:
     explicit = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
     if explicit:
         return explicit
-    return str(request.url_for("google_oauth_callback"))
+    url = str(request.url_for("google_oauth_callback"))
+    proto = request.headers.get("x-forwarded-proto", "")
+    if proto == "https" and url.startswith("http://"):
+        url = "https://" + url[len("http://") :]
+    return url
 
 
 @router.get("/status")
@@ -339,10 +349,8 @@ def google_auth_status(user_id: str | None = None) -> dict[str, Any]:
 
 @router.get("/login")
 def google_oauth_login(request: Request, user_id: str | None = None):
-    from google_auth_oauthlib.flow import Flow
-
-    cfg = _client_config()
-    if cfg is None:
+    creds = _client_creds()
+    if creds is None:
         raise HTTPException(
             status_code=503,
             detail=(
@@ -351,34 +359,48 @@ def google_oauth_login(request: Request, user_id: str | None = None):
             ),
         )
     uid = supabase_store._uid(user_id)
-    flow = Flow.from_client_config(
-        cfg, scopes=SCOPES, redirect_uri=_redirect_uri(request)
-    )
     state = secrets.token_urlsafe(24)
     _PENDING_STATES[state] = uid
-    auth_url, _ = flow.authorization_url(
-        access_type="offline",
-        include_granted_scopes="true",
-        prompt="consent",
-        state=state,
+    qs = urlencode(
+        {
+            "client_id": creds[0],
+            "redirect_uri": _redirect_uri(request),
+            "response_type": "code",
+            "scope": " ".join(SCOPES),
+            "access_type": "offline",
+            "include_granted_scopes": "true",
+            "prompt": "consent",
+            "state": state,
+        }
     )
-    return RedirectResponse(auth_url)
+    return RedirectResponse(f"{_AUTH_URL}?{qs}")
 
 
 @router.get("/callback", name="google_oauth_callback")
 def google_oauth_callback(request: Request, code: str, state: str = ""):
-    from google_auth_oauthlib.flow import Flow
-
-    cfg = _client_config()
-    if cfg is None:
+    creds = _client_creds()
+    if creds is None:
         raise HTTPException(status_code=503, detail="Google OAuth is not configured.")
     uid = _PENDING_STATES.pop(state, supabase_store._uid(None))
-    flow = Flow.from_client_config(
-        cfg, scopes=SCOPES, state=state, redirect_uri=_redirect_uri(request)
+    tr = httpx.post(
+        _TOKEN_URL,
+        data={
+            "code": code,
+            "client_id": creds[0],
+            "client_secret": creds[1],
+            "redirect_uri": _redirect_uri(request),
+            "grant_type": "authorization_code",
+        },
+        timeout=15,
     )
-    flow.fetch_token(code=code)
-    creds = flow.credentials
-    info = _fetch_userinfo(creds)
+    if tr.status_code >= 400:
+        raise HTTPException(
+            status_code=400, detail=f"Google token exchange failed: {tr.text[:250]}"
+        )
+    tok_data = tr.json()
+    tok_data["token"] = tok_data.get("access_token", "")
+    tok_data["expires_at"] = time.time() + int(tok_data.get("expires_in", 3600))
+    info = _fetch_userinfo(tok_data["access_token"])
     if supabase_store.is_enabled():
         supabase_store.upsert_user(
             uid,
@@ -386,12 +408,12 @@ def google_oauth_callback(request: Request, code: str, state: str = ""):
             name=info["name"],
             picture=info["picture"],
         )
-    _save_token(creds.to_json(), email=info["email"], user_id=uid)
+    _save_token(json.dumps(tok_data), email=info["email"], user_id=uid)
     return HTMLResponse(
-        f"<html><body style='font-family:sans-serif;padding:2rem;'>"
-        f"<h2>Google Connected</h2>"
+        f"<html><body style='font-family:sans-serif;background:#07080c;color:#eef2f7;"
+        f"padding:2rem;'><h2>Google Connected</h2>"
         f"<p>Signed in as <b>{info['email']}</b> (user_id: <code>{uid}</code>).</p>"
-        f"<p>You can close this tab and return to Ultron.</p>"
+        f"<p><a href='/setup' style='color:#ff2a1f;'>Return to ULTRON Setup</a></p>"
         f"</body></html>"
     )
 
@@ -405,8 +427,3 @@ def google_oauth_logout(user_id: str | None = None) -> dict[str, Any]:
     if tpath.is_file():
         tpath.unlink()
     return {"disconnected": True, "user_id": uid}
-
-
-if __name__ == "__main__":
-    email_addr = connect_interactive()
-    print(f"Connected Google account: {email_addr}")
