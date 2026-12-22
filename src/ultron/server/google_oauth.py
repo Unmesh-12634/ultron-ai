@@ -31,6 +31,10 @@ SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
+]
+
+WORKSPACE_SCOPES = [
+    *SCOPES,
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
     "https://www.googleapis.com/auth/calendar.readonly",
@@ -348,7 +352,9 @@ def google_auth_status(user_id: str | None = None) -> dict[str, Any]:
 
 
 @router.get("/login")
-def google_oauth_login(request: Request, user_id: str | None = None):
+def google_oauth_login(
+    request: Request, user_id: str | None = None, workspace: bool = False
+):
     creds = _client_creds()
     if creds is None:
         raise HTTPException(
@@ -361,12 +367,13 @@ def google_oauth_login(request: Request, user_id: str | None = None):
     uid = supabase_store._uid(user_id)
     state = secrets.token_urlsafe(24)
     _PENDING_STATES[state] = uid
+    scopes = WORKSPACE_SCOPES if workspace else SCOPES
     qs = urlencode(
         {
             "client_id": creds[0],
             "redirect_uri": _redirect_uri(request),
             "response_type": "code",
-            "scope": " ".join(SCOPES),
+            "scope": " ".join(scopes),
             "access_type": "offline",
             "include_granted_scopes": "true",
             "prompt": "consent",
