@@ -29,7 +29,7 @@ _PROVIDER_URLS = {
 }
 
 _DEFAULT_MODELS = {
-    "nvidia": "nvidia/llama-3.1-nemotron-70b-instruct",
+    "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "openrouter": "meta-llama/llama-3.3-70b-instruct:free",
     "openai": "gpt-4o-mini",
 }
@@ -156,13 +156,14 @@ def setup_test(body: SetupTestRequest) -> dict[str, Any]:
         json={
             "model": model,
             "messages": [{"role": "user", "content": body.prompt}],
-            "max_tokens": 120,
+            "max_tokens": 256,
         },
         timeout=30,
     )
     if r.status_code >= 400:
         raise HTTPException(status_code=502, detail=f"{provider} error: {r.text[:250]}")
-    reply = r.json()["choices"][0]["message"]["content"]
+    msg = r.json()["choices"][0]["message"]
+    reply = msg.get("content") or msg.get("reasoning_content") or "OK"
     return {"ok": True, "provider": provider, "model": model, "reply": reply}
 
 
@@ -351,7 +352,7 @@ _SETUP_HTML = """<!doctype html>
           </div>
           <div>
             <label>Model</label>
-            <input id="model" value="nvidia/llama-3.1-nemotron-70b-instruct" />
+            <input id="model" value="nvidia/nemotron-3.5-lightning-30b-a3b" />
           </div>
         </div>
         <label>Your AI API Key</label>
@@ -395,7 +396,7 @@ _SETUP_HTML = """<!doctype html>
   </div>
   <script>
     const defaults = {
-      nvidia: 'nvidia/llama-3.1-nemotron-70b-instruct',
+      nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
       openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
       openai: 'gpt-4o-mini'
     };
